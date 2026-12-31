@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Checked. — habit tracker
 
-## Getting Started
+A calm daily + monthly habit tracker built with Next.js 16, React 19, Tailwind CSS v4, and Supabase.
 
-First, run the development server:
+- **Daily view**: today's checklist, tap to check in, daily progress, month-at-a-glance sidebar.
+- **Monthly view**: spreadsheet-style habit × day grid with per-habit progress, per-day totals, and fair scoring for habits added later.
+- **Shared Supabase tracker**: one tracker shared by everyone who opens the app — no login, live-synced across tabs/devices with Supabase Realtime.
+
+## Setup
+
+1. Install dependencies:
+
+   ```bash
+   npm install
+   ```
+
+2. Create a Supabase project at [supabase.com/dashboard](https://supabase.com/dashboard).
+
+3. Create `.env.local` (copy `.env.example`) and add your project URL and publishable key from **Project Settings → API**:
+
+   ```env
+   NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxx
+   ```
+
+   Legacy projects can use `NEXT_PUBLIC_SUPABASE_ANON_KEY` instead.
+
+4. In the Supabase dashboard, open **SQL Editor → New query**, paste [`supabase/schema.sql`](supabase/schema.sql), and run it. The script is safe to re-run and sets up:
+
+   - `public.habits` and `public.habit_completions` tables
+   - Row Level Security policies for the single shared tracker
+   - Realtime publication so open tabs/devices refresh automatically
+
+5. Start the app:
+
+   ```bash
+   npm run dev
+   ```
+
+   Open [http://localhost:3000](http://localhost:3000).
+
+## Notes
+
+- **Access model**: this is a single shared tracker with no auth. Anyone with the app URL and the public Supabase key can read and edit it. Don't put private data in it or share the URL publicly. See the comments in `supabase/schema.sql` if you later want per-user data with Supabase Auth.
+- **Local data import**: on first load, if the Supabase tracker is empty and this browser has data from the older localStorage version (`checked-tracker-v1`), it is imported into Supabase once and the local copy is removed.
+- **Offline behavior**: check-ins update optimistically and roll back with an error banner if Supabase can't be reached. There is no offline queue.
+
+## Scripts
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run dev     # start dev server
+npm run build   # production build
+npm run start   # serve production build
+npm run lint    # run ESLint
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+"# checked" 
