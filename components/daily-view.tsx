@@ -15,6 +15,7 @@ import {
   type Habit,
   type Rule,
   type RuleDraft,
+  type Todo,
 } from "@/lib/habits";
 import {
   ArrowUpRightIcon,
@@ -31,11 +32,13 @@ import {
 } from "./icons";
 import { ProgressRing } from "./progress-ring";
 import { RulesSection } from "./rules-section";
+import { TodoSection } from "./todo-section";
 
 type DailyViewProps = {
   habits: Habit[];
   completions: Completions;
   rules: Rule[];
+  todos: Todo[];
   dateKey: string;
   todayKey: string;
   minDateKey: string;
@@ -49,6 +52,10 @@ type DailyViewProps = {
   onUpdateRule: (ruleId: string, draft: RuleDraft) => Promise<void> | void;
   onReorderRules: (orderedIds: string[]) => Promise<void> | void;
   onDeleteRule: (ruleId: string) => Promise<void> | void;
+  onAddTodo: (dateKey: string, text: string) => Promise<void> | void;
+  onUpdateTodo: (todoId: string, text: string) => Promise<void> | void;
+  onToggleTodo: (todoId: string) => Promise<void> | void;
+  onDeleteTodo: (todoId: string) => Promise<void> | void;
 };
 
 function progressMessage(done: number, total: number) {
@@ -67,6 +74,7 @@ export function DailyView({
   habits,
   completions,
   rules,
+  todos,
   dateKey,
   todayKey,
   minDateKey,
@@ -80,6 +88,10 @@ export function DailyView({
   onUpdateRule,
   onReorderRules,
   onDeleteRule,
+  onAddTodo,
+  onUpdateTodo,
+  onToggleTodo,
+  onDeleteTodo,
 }: DailyViewProps) {
   const isToday = dateKey === todayKey;
   const dayStats = getDayStats(habits, completions, dateKey);
@@ -375,6 +387,19 @@ export function DailyView({
           </section>
 
           <div className="order-4">
+            <TodoSection
+              key={dateKey}
+              todos={todos}
+              dateKey={dateKey}
+              isToday={isToday}
+              onAddTodo={onAddTodo}
+              onUpdateTodo={onUpdateTodo}
+              onToggleTodo={onToggleTodo}
+              onDeleteTodo={onDeleteTodo}
+            />
+          </div>
+
+          <div className="order-5">
             <RulesSection
               habits={habits}
               rules={rules}

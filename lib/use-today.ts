@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { getTodayKey } from "./habits";
+import { getNextDayRollover, getTodayKey } from "./habits";
 
 /**
  * Today's local date key. Returns null on the server and while hydrating so
@@ -10,6 +10,21 @@ import { getTodayKey } from "./habits";
 let cachedToday: string | null = null;
 const listeners = new Set<() => void>();
 let intervalId: number | null = null;
+let rolloverTimeoutId: number | null = null;
+
+/** Wake up right after the next 6 AM rollover so every view flips together. */
+function scheduleRollover() {
+  if (typeof window === "undefined") return;
+  if (rolloverTimeoutId !== null) window.clearTimeout(rolloverTimeoutId);
+  const delay = Math.max(
+    1000,
+    getNextDayRollover().getTime() - Date.now() + 250,
+  );
+  rolloverTimeoutId = window.setTimeout(() => {
+    refreshToday();
+    scheduleRollover();
+  }, delay);
+}
 
 function refreshToday() {
   const next = getTodayKey();
@@ -37,6 +52,7 @@ function subscribe(listener: () => void) {
 
   if (typeof window !== "undefined" && listeners.size === 1) {
     refreshToday();
+    scheduleRollover();
     intervalId = window.setInterval(refreshToday, 30_000);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", refreshToday);
@@ -48,6 +64,10 @@ function subscribe(listener: () => void) {
       if (intervalId !== null) {
         window.clearInterval(intervalId);
         intervalId = null;
+      }
+      if (rolloverTimeoutId !== null) {
+        window.clearTimeout(rolloverTimeoutId);
+        rolloverTimeoutId = null;
       }
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", refreshToday);

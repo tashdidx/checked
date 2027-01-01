@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getEarliestHabitDate,
   getMonthInfoFromKey,
@@ -12,15 +12,19 @@ import {
 import {
   addHabit,
   addRule,
+  addTodo,
   completeOnboarding,
   deleteHabit,
   deleteRule,
+  deleteTodo,
   reorderRules,
   retryTrackerConnection,
   saveJournalEntry,
   toggleHabitCompletion,
+  toggleTodo,
   updateHabit,
   updateRule,
+  updateTodo,
   useTrackerSnapshot,
 } from "@/lib/tracker-store";
 import { useToday } from "@/lib/use-today";
@@ -66,6 +70,19 @@ function TrackerWorkspace({
   const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
   const [deletingHabitId, setDeletingHabitId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const previousTodayRef = useRef(today);
+
+  // At midnight, roll the daily page over to the new day so the to-do list
+  // starts fresh automatically.
+  useEffect(() => {
+    const previous = previousTodayRef.current;
+    if (previous === today) return;
+    previousTodayRef.current = today;
+    setDailyDate((current) => (current === previous ? today : current));
+    setMonthKey((current) =>
+      current === previous.slice(0, 7) ? today.slice(0, 7) : current,
+    );
+  }, [today]);
 
   useEffect(() => {
     if (!toast) return;
@@ -173,6 +190,23 @@ function TrackerWorkspace({
     setToast("Rule deleted");
   }, []);
 
+  const handleAddTodo = useCallback(async (dateKey: string, text: string) => {
+    await addTodo(dateKey, text);
+  }, []);
+
+  const handleUpdateTodo = useCallback(async (todoId: string, text: string) => {
+    await updateTodo(todoId, text);
+  }, []);
+
+  const handleToggleTodo = useCallback(async (todoId: string) => {
+    await toggleTodo(todoId);
+  }, []);
+
+  const handleDeleteTodo = useCallback(async (todoId: string) => {
+    await deleteTodo(todoId);
+    setToast("Task deleted");
+  }, []);
+
   const handleViewChange = useCallback(
     (nextView: TrackerView) => {
       if (nextView === view) return;
@@ -277,6 +311,7 @@ function TrackerWorkspace({
           habits={state.habits}
           completions={state.completions}
           rules={state.rules}
+          todos={state.todos}
           dateKey={dailyDate}
           todayKey={today}
           minDateKey={earliestDate}
@@ -290,6 +325,10 @@ function TrackerWorkspace({
           onUpdateRule={handleUpdateRule}
           onReorderRules={handleReorderRules}
           onDeleteRule={handleDeleteRule}
+          onAddTodo={handleAddTodo}
+          onUpdateTodo={handleUpdateTodo}
+          onToggleTodo={handleToggleTodo}
+          onDeleteTodo={handleDeleteTodo}
         />
       ) : view === "monthly" ? (
         <MonthlyView

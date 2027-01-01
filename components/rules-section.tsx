@@ -251,7 +251,7 @@ export function RulesSection({
                   ) : null}
                   {rule.text}
                 </span>
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="hidden shrink-0 items-center gap-0.5 md:flex">
                   <button
                     type="button"
                     onClick={() => startEdit(rule)}

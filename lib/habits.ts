@@ -29,12 +29,26 @@ export type RuleDraft = {
   habitId?: string;
 };
 
+/** A quick task on the daily to-do list. Each task belongs to one date. */
+export type Todo = {
+  id: string;
+  text: string;
+  /** Local calendar date (YYYY-MM-DD) this task belongs to. */
+  dateKey: string;
+  done: boolean;
+};
+
+export type TodoDraft = {
+  text: string;
+};
+
 export type TrackerState = {
   onboarded: boolean;
   habits: Habit[];
   completions: Completions;
   journal: JournalEntries;
   rules: Rule[];
+  todos: Todo[];
 };
 
 export type HabitDraft = {
@@ -53,6 +67,7 @@ export const EMPTY_STATE: TrackerState = {
   completions: {},
   journal: {},
   rules: [],
+  todos: [],
 };
 
 export const SUGGESTED_HABITS: SuggestedHabit[] = [
@@ -142,8 +157,26 @@ export function toDateKey(date: Date) {
   return dateKeyFromParts(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
+/** The tracker's calendar rolls over at 6:00 AM local time, not midnight. */
+export const DAY_ROLLOVER_HOUR = 6;
+
+/** The tracker date for a moment in time. Before 6 AM it's still the previous day. */
 export function getTodayKey(now = new Date()) {
-  return toDateKey(now);
+  const date = new Date(now);
+  if (date.getHours() < DAY_ROLLOVER_HOUR) {
+    date.setDate(date.getDate() - 1);
+  }
+  return toDateKey(date);
+}
+
+/** The next moment the tracker's calendar will roll over to the next day. */
+export function getNextDayRollover(now = new Date()) {
+  const next = new Date(now);
+  next.setHours(DAY_ROLLOVER_HOUR, 0, 0, 0);
+  if (next.getTime() <= now.getTime()) {
+    next.setDate(next.getDate() + 1);
+  }
+  return next;
 }
 
 /** Local date from a YYYY-MM-DD key (never parsed as UTC by Date). */
@@ -312,6 +345,22 @@ export function validateRuleDraft(draft: RuleDraft): RuleDraft {
   }
   const habitId = draft.habitId?.trim() || undefined;
   return { text, ...(habitId ? { habitId } : {}) };
+}
+
+export const TODO_MAX_LENGTH = 200;
+
+export function validateTodoDraft(draft: TodoDraft): TodoDraft {
+  const text = draft.text.trim();
+  if (!text) throw new Error("Write the task first.");
+  if (text.length > TODO_MAX_LENGTH) {
+    throw new Error(`Tasks can be at most ${TODO_MAX_LENGTH} characters.`);
+  }
+  return { text };
+}
+
+/** Todos that belong to a given day, in the order they were added. */
+export function getTodosForDate(todos: Todo[], dateKey: string) {
+  return todos.filter((todo) => todo.dateKey === dateKey);
 }
 
 /** Convert a stored 24-hour HH:MM value to a 12-hour display without AM/PM. */
@@ -635,5 +684,6 @@ export function sanitizeTrackerState(raw: unknown): TrackerState | null {
     completions,
     journal: {},
     rules: [],
+    todos: [],
   };
 }

@@ -9,6 +9,7 @@ import {
   sanitizeTrackerState,
   validateHabitDraft,
   validateRuleDraft,
+  validateTodoDraft,
   isValidDateKey,
   type Completions,
   type Habit,
@@ -17,6 +18,7 @@ import {
   type JournalEntry,
   type Rule,
   type RuleDraft,
+  type Todo,
   type TrackerState,
 } from "./habits";
 import { getSupabaseClient } from "./supabase";
@@ -66,6 +68,14 @@ type RuleRow = {
   position?: number | null;
 };
 
+type TodoRow = {
+  id: string;
+  text: string;
+  todo_date: string;
+  done: boolean;
+  position?: number | null;
+};
+
 const JOURNAL_MAX_LENGTH = 20_000;
 
 function isMissingTableError(error: unknown) {
@@ -98,6 +108,7 @@ let writeChain: Promise<unknown> = Promise.resolve();
 let windowListenersAttached = false;
 let journalTableAvailable = false;
 let rulesTableAvailable = false;
+let todosTableAvailable = false;
 
 const listeners = new Set<() => void>();
 
@@ -129,6 +140,9 @@ export function describeTrackerError(error: unknown) {
   if (/tracker_rules/i.test(message) && isMissingTableError(error)) {
     return "Rules need one quick Supabase update. Run supabase/schema.sql in the Supabase SQL editor, then try again.";
   }
+  if (/daily_todos/i.test(message) && isMissingTableError(error)) {
+    return "To-dos need one quick Supabase update. Run supabase/schema.sql in the Supabase SQL editor, then try again.";
+  }
   if (
     /Could not find the table|relation .* does not exist|schema cache/i.test(
       message,
@@ -157,7 +171,7 @@ export function describeTrackerError(error: unknown) {
 }
 
 async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
-  const [habitsResult, completionsResult, journalResult, rulesResult] =
+  const [habitsResult, completionsResult, journalResult, rulesResult, todosResult] =
     await Promise.all([
       client
         .from("habits")
@@ -171,6 +185,10 @@ async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
         .order("entry_date", { ascending: true }),
       client
         .from("tracker_rules")
+        .select("*")
+        .order("inserted_at", { ascending: true }),
+      client
+        .from("daily_todos")
         .select("*")
         .order("inserted_at", { ascending: true }),
     ]);
@@ -196,6 +214,15 @@ async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
   } else {
     rulesTableAvailable = true;
     ruleRows = (rulesResult.data ?? []) as RuleRow[];
+  }
+
+  let todoRows: TodoRow[] = [];
+  if (todosResult.error) {
+    if (!isMissingTableError(todosResult.error)) throw todosResult.error;
+    todosTableAvailable = false;
+  } else {
+    todosTableAvailable = true;
+    todoRows = (todosResult.data ?? []) as TodoRow[];
   }
 
   const habitRows = (habitsResult.data ?? []) as HabitRow[];
@@ -248,12 +275,26 @@ async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
     });
   }
 
+  const todos: Todo[] = [];
+  for (const row of todoRows) {
+    if (typeof row.id !== "string" || !row.id) continue;
+    const text = typeof row.text === "string" ? row.text.trim() : "";
+    if (!text || !isValidDateKey(row.todo_date)) continue;
+    todos.push({
+      id: row.id,
+      text,
+      dateKey: row.todo_date,
+      done: Boolean(row.done),
+    });
+  }
+
   return {
     onboarded: habits.length > 0,
     habits,
     completions,
     journal,
     rules,
+    todos,
   };
 }
 
@@ -451,6 +492,13 @@ function subscribeRealtime(client: SupabaseClient) {
     activeChannel = activeChannel.on(
       "postgres_changes",
       { event: "*", schema: "public", table: "tracker_rules" },
+      () => scheduleRefresh(),
+    );
+  }
+  if (todosTableAvailable) {
+    activeChannel = activeChannel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "daily_todos" },
       () => scheduleRefresh(),
     );
   }
@@ -1021,6 +1069,177 @@ export async function deleteRule(ruleId: string): Promise<void> {
     applyState({
       ...latest,
       rules: latest.rules.filter((rule) => rule.id !== ruleId),
+    });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Add a quick task to a specific day's to-do list. */
+export async function addTodo(
+  dateKey: string,
+  text: string,
+): Promise<void> {
+  if (!isValidDateKey(dateKey)) throw new Error("That date doesn't look valid.");
+
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const clean = validateTodoDraft({ text });
+  const todo: Todo = {
+    id: createId(),
+    text: clean.text,
+    dateKey,
+    done: false,
+  };
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { error } = await client.from("daily_todos").insert({
+        id: todo.id,
+        text: todo.text,
+        todo_date: dateKey,
+        done: false,
+      });
+      if (error) throw error;
+    });
+
+    const latest = snapshot.state ?? state;
+    if (latest.todos.some((item) => item.id === todo.id)) return;
+    applyState({ ...latest, todos: [...latest.todos, todo] });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Rename a to-do task. */
+export async function updateTodo(
+  todoId: string,
+  text: string,
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const existing = state.todos.find((todo) => todo.id === todoId);
+  if (!existing) throw new Error("That task no longer exists.");
+
+  const clean = validateTodoDraft({ text });
+  if (existing.text === clean.text) return;
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { data, error } = await client
+        .from("daily_todos")
+        .update({ text: clean.text })
+        .eq("id", todoId)
+        .select("id");
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("That task no longer exists.");
+      }
+    });
+
+    const latest = snapshot.state ?? state;
+    applyState({
+      ...latest,
+      todos: latest.todos.map((todo) =>
+        todo.id === todoId ? { ...todo, text: clean.text } : todo,
+      ),
+    });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Check or uncheck a to-do task; optimistic like habit check-ins. */
+export async function toggleTodo(todoId: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const existing = state.todos.find((todo) => todo.id === todoId);
+  if (!existing) return;
+
+  const nextDone = !existing.done;
+
+  beginWrite();
+  applyState({
+    ...state,
+    todos: state.todos.map((todo) =>
+      todo.id === todoId ? { ...todo, done: nextDone } : todo,
+    ),
+  });
+
+  try {
+    await enqueueWrite(async () => {
+      const { data, error } = await client
+        .from("daily_todos")
+        .update({ done: nextDone })
+        .eq("id", todoId)
+        .select("id");
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("That task no longer exists.");
+      }
+    });
+  } catch (error) {
+    const latest = snapshot.state;
+    const current = latest?.todos.find((todo) => todo.id === todoId);
+    if (latest && current && current.done === nextDone) {
+      applyState({
+        ...latest,
+        todos: latest.todos.map((todo) =>
+          todo.id === todoId ? { ...todo, done: !nextDone } : todo,
+        ),
+      });
+    }
+    const message = describeTrackerError(error);
+    setSnapshot({ ...snapshot, syncError: message });
+    throw new Error(message);
+  } finally {
+    endWrite();
+  }
+}
+
+/** Remove a to-do task from its day. */
+export async function deleteTodo(todoId: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+  if (!state.todos.some((todo) => todo.id === todoId)) return;
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { error } = await client
+        .from("daily_todos")
+        .delete()
+        .eq("id", todoId);
+      if (error) throw error;
+    });
+
+    const latest = snapshot.state ?? state;
+    applyState({
+      ...latest,
+      todos: latest.todos.filter((todo) => todo.id !== todoId),
     });
   } catch (error) {
     throw new Error(describeTrackerError(error));
