@@ -309,17 +309,25 @@ export function getTimeSortMinutes(time: string) {
   );
 }
 
+/** A time frame sorts by its end time; a single time sorts by itself. */
+export function getHabitSortTime(habit: Pick<Habit, "time" | "endTime">) {
+  if (!habit.time) return undefined;
+  return habit.endTime ?? habit.time;
+}
+
 /**
- * Timed habits come first in clock order starting from 6 AM. Untimed habits
- * keep their relative order at the end of the list.
+ * Timed habits come first in clock order starting from 6 AM. Time frames sort
+ * by their end time. Untimed habits keep their relative order at the end.
  */
 export function sortHabitsByTime(habits: Habit[]): Habit[] {
   return [...habits].sort((a, b) => {
-    if (a.time && b.time) {
-      return getTimeSortMinutes(a.time) - getTimeSortMinutes(b.time);
+    const aKey = getHabitSortTime(a);
+    const bKey = getHabitSortTime(b);
+    if (aKey && bKey) {
+      return getTimeSortMinutes(aKey) - getTimeSortMinutes(bKey);
     }
-    if (a.time) return -1;
-    if (b.time) return 1;
+    if (aKey) return -1;
+    if (bKey) return 1;
     return 0;
   });
 }
