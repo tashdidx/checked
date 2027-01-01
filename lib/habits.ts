@@ -2,6 +2,8 @@ export type Habit = {
   id: string;
   name: string;
   time?: string;
+  /** Optional end time for a time frame such as 10:00–11:30. */
+  endTime?: string;
   /** Local calendar date (YYYY-MM-DD) the habit was added. */
   createdAt: string;
 };
@@ -17,6 +19,7 @@ export type TrackerState = {
 export type HabitDraft = {
   name: string;
   time?: string;
+  endTime?: string;
 };
 
 export type SuggestedHabit = HabitDraft & {
@@ -240,13 +243,85 @@ export function createId() {
   return `habit-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+export function validateHabitDraft(draft: HabitDraft): HabitDraft {
+  const name = draft.name.trim();
+  if (!name) throw new Error("Give your habit a name first.");
+  if (name.length > 80) {
+    throw new Error("Habit names can be at most 80 characters.");
+  }
+
+  const time = draft.time?.trim() || undefined;
+  if (time && !isValidTime(time)) {
+    throw new Error("That time doesn't look valid. Use HH:MM.");
+  }
+
+  const endTime = draft.endTime?.trim() || undefined;
+  if (endTime && !time) {
+    throw new Error("Add a start time before the end time.");
+  }
+  if (endTime && !isValidTime(endTime)) {
+    throw new Error("That end time doesn't look valid. Use HH:MM.");
+  }
+  if (endTime && endTime === time) {
+    throw new Error("End time must be different from the start time.");
+  }
+
+  return {
+    name,
+    ...(time ? { time } : {}),
+    ...(endTime ? { endTime } : {}),
+  };
+}
+
 export function makeHabit(draft: HabitDraft, createdAt: string): Habit {
   return {
     id: createId(),
-    name: draft.name.trim(),
-    ...(draft.time ? { time: draft.time } : {}),
+    ...validateHabitDraft(draft),
     createdAt,
   };
+}
+
+/** Convert a stored 24-hour HH:MM value to a 12-hour display without AM/PM. */
+export function formatTime12Hour(time: string) {
+  const [hours, minutes] = time.split(":").map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return time;
+  const hour12 = hours % 12 || 12;
+  return `${String(hour12).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+/** Display label for a single time or a from–to time frame (12-hour style). */
+export function formatHabitTime(habit: Pick<Habit, "time" | "endTime">) {
+  if (!habit.time) return "";
+  const start = formatTime12Hour(habit.time);
+  return habit.endTime
+    ? `${start}–${formatTime12Hour(habit.endTime)}`
+    : start;
+}
+
+/** Minutes since 06:00; times before 6 AM wrap to the end of the day. */
+export const HABIT_DAY_BASELINE_MINUTES = 6 * 60;
+
+export function getTimeSortMinutes(time: string) {
+  const [hours, minutes] = time.split(":").map(Number);
+  const total = hours * 60 + minutes;
+  return (
+    (total - HABIT_DAY_BASELINE_MINUTES + 24 * 60) % (24 * 60)
+  );
+}
+
+/**
+ * Timed habits come first in clock order starting from 6 AM. Untimed habits
+ * keep their relative order at the end of the list.
+ */
+export function sortHabitsByTime(habits: Habit[]): Habit[] {
+  return [...habits].sort((a, b) => {
+    if (a.time && b.time) {
+      return getTimeSortMinutes(a.time) - getTimeSortMinutes(b.time);
+    }
+    if (a.time) return -1;
+    if (b.time) return 1;
+    return 0;
+  });
 }
 
 export function isHabitActiveOn(habit: Habit, dateKey: string) {
@@ -303,7 +378,9 @@ export function getDayStats(
   completions: Completions,
   dateKey: string,
 ): DayStats {
-  const activeHabits = habits.filter((habit) => habit.createdAt <= dateKey);
+  const activeHabits = sortHabitsByTime(
+    habits.filter((habit) => habit.createdAt <= dateKey),
+  );
   const doneCount = activeHabits.filter((habit) =>
     getCompletion(completions, habit.id, dateKey),
   ).length;
@@ -362,8 +439,8 @@ export function getMonthStats(
     };
   }
 
-  const visibleHabits = habits.filter(
-    (habit) => habit.createdAt <= activeEndKey,
+  const visibleHabits = sortHabitsByTime(
+    habits.filter((habit) => habit.createdAt <= activeEndKey),
   );
 
   const habitStats: HabitMonthStat[] = visibleHabits.map((habit) => {
@@ -474,15 +551,21 @@ export function sanitizeTrackerState(raw: unknown): TrackerState | null {
 
   for (const item of raw.habits) {
     if (!isRecord(item)) continue;
-    const { id, name, time, createdAt } = item;
+    const { id, name, time, endTime, createdAt } = item;
     if (typeof id !== "string" || id.length === 0 || seenIds.has(id)) continue;
     if (typeof name !== "string" || name.trim().length === 0) continue;
     if (!isValidDateKey(createdAt)) continue;
     seenIds.add(id);
+    const validTime = isValidTime(time) ? time : undefined;
+    const validEndTime =
+      validTime && isValidTime(endTime) && endTime !== validTime
+        ? endTime
+        : undefined;
     habits.push({
       id,
       name: name.trim().slice(0, 80),
-      ...(isValidTime(time) ? { time } : {}),
+      ...(validTime ? { time: validTime } : {}),
+      ...(validEndTime ? { endTime: validEndTime } : {}),
       createdAt,
     });
   }

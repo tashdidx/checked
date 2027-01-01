@@ -2,7 +2,7 @@
 
 A calm daily + monthly habit tracker built with Next.js 16, React 19, Tailwind CSS v4, and Supabase.
 
-- **Daily view**: today's checklist, tap to check in, daily progress, month-at-a-glance sidebar.
+- **Daily view**: today's checklist, tap to check in, daily progress, month-at-a-glance sidebar. Habits are sorted by time starting from 6 AM, with optional from–to time frames and untimed habits aligned at the end.
 - **Monthly view**: spreadsheet-style habit × day grid with per-habit progress, per-day totals, and fair scoring for habits added later.
 - **Shared Supabase tracker**: one tracker shared by everyone who opens the app — no login, live-synced across tabs/devices with Supabase Realtime.
 
@@ -28,8 +28,12 @@ A calm daily + monthly habit tracker built with Next.js 16, React 19, Tailwind C
 4. In the Supabase dashboard, open **SQL Editor → New query**, paste [`supabase/schema.sql`](supabase/schema.sql), and run it. The script is safe to re-run and sets up:
 
    - `public.habits` and `public.habit_completions` tables
+   - Optional time frames (`time` + `end_time`) for each habit
    - Row Level Security policies for the single shared tracker
    - Realtime publication so open tabs/devices refresh automatically
+
+   If you already set up the project earlier, re-run this same file after
+   updating — it safely adds the `end_time` column needed for time frames.
 
 5. Start the app:
 

@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { cn } from "@/lib/cn";
 import {
   addMonths,
+  formatHabitTime,
   formatLongDate,
   formatPercentNumber,
   formatPercentValue,
@@ -26,8 +27,10 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  PencilIcon,
   SparklesIcon,
   SunIcon,
+  TrashIcon,
 } from "./icons";
 import { ProgressRing } from "./progress-ring";
 
@@ -41,6 +44,8 @@ type MonthlyViewProps = {
   onMonthChange: (monthKey: string) => void;
   onToggle: (habitId: string, dateKey: string) => void;
   onOpenToday: () => void;
+  onEditHabit: (habitId: string) => void;
+  onDeleteHabit: (habitId: string) => void;
 };
 
 const HABIT_HEADER =
@@ -66,6 +71,8 @@ export function MonthlyView({
   onMonthChange,
   onToggle,
   onOpenToday,
+  onEditHabit,
+  onDeleteHabit,
 }: MonthlyViewProps) {
   const month = getMonthInfoFromKey(monthKey);
   const monthStats = getMonthStats(
@@ -89,7 +96,7 @@ export function MonthlyView({
 
   const gridStyle = {
     "--grid-width-mobile": `${150 + dayCount * 44}px`,
-    "--grid-width-desktop": `${260 + 64 + 84 + dayCount * 44}px`,
+    "--grid-width-desktop": `${320 + 64 + 84 + dayCount * 44}px`,
   } as unknown as CSSProperties;
 
   return (
@@ -321,7 +328,7 @@ export function MonthlyView({
               className="month-grid table-fixed border-separate border-spacing-0 text-left"
             >
               <colgroup>
-                <col className="w-[150px] md:w-[260px]" />
+                <col className="w-[150px] md:w-[320px]" />
                 <col className="hidden md:table-column md:w-[64px]" />
                 <col className="hidden md:table-column md:w-[84px]" />
                 {month.dayKeys.map((dayKey) => (
@@ -335,13 +342,13 @@ export function MonthlyView({
                   </th>
                   <th
                     scope="col"
-                    className={cn(METRIC_HEADER, "md:left-[260px]")}
+                    className={cn(METRIC_HEADER, "md:left-[320px]")}
                   >
                     Done
                   </th>
                   <th
                     scope="col"
-                    className={cn(METRIC_HEADER, "md:left-[324px]")}
+                    className={cn(METRIC_HEADER, "md:left-[384px]")}
                   >
                     Progress
                   </th>
@@ -401,32 +408,59 @@ export function MonthlyView({
                   return (
                     <tr key={habit.id}>
                       <th scope="row" className={HABIT_CELL}>
-                        <div className="flex min-w-0 flex-col gap-1">
-                          <div className="flex min-w-0 items-center gap-2">
-                            {habit.time ? (
-                              <span className="shrink-0 rounded-md bg-brand-soft px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-tight text-brand ring-1 ring-brand/10">
-                                {habit.time}
+                        <div className="flex min-w-0 items-center gap-1.5 md:gap-2">
+                          <div className="flex min-w-0 flex-1 flex-col gap-1">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="hidden w-[96px] shrink-0 items-center md:flex">
+                                {habit.time ? (
+                                  <span className="whitespace-nowrap rounded-md bg-brand-soft px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-tight text-brand ring-1 ring-brand/10">
+                                    {formatHabitTime(habit)}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span
+                                className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-slate-800 md:text-[13.5px]"
+                                title={habit.name}
+                              >
+                                {habit.name}
+                              </span>
+                            </div>
+                            {stat.addedLaterInMonth ? (
+                              <span
+                                className="inline-flex w-fit max-w-full items-center truncate rounded-md bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-amber-700 ring-1 ring-amber-200/70"
+                                title={`Added ${formatShortDate(habit.createdAt)}`}
+                              >
+                                Added {formatShortDate(habit.createdAt)}
                               </span>
                             ) : null}
-                            <span
-                              className="truncate text-[12.5px] font-semibold text-slate-800 md:text-[13.5px]"
-                              title={habit.name}
-                            >
-                              {habit.name}
-                            </span>
                           </div>
-                          {stat.addedLaterInMonth ? (
-                            <span className="inline-flex w-fit items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-amber-700 ring-1 ring-amber-200/70">
-                              Added {formatShortDate(habit.createdAt)}
-                            </span>
-                          ) : null}
+                          <div className="hidden shrink-0 items-center gap-0.5 md:flex">
+                            <button
+                              type="button"
+                              onClick={() => onEditHabit(habit.id)}
+                              aria-label={`Edit ${habit.name}`}
+                              title="Edit habit"
+                              className="grid h-6 w-6 place-items-center rounded-md text-slate-400 transition-colors hover:bg-brand-soft hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 md:h-7 md:w-7"
+                            >
+                              <PencilIcon className="h-3.5 w-3.5 md:h-4 md:w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteHabit(habit.id)}
+                              aria-label={`Delete ${habit.name}`}
+                              title="Delete habit"
+                              className="grid h-6 w-6 place-items-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 md:h-7 md:w-7"
+                            >
+                              <TrashIcon className="h-3.5 w-3.5 md:h-4 md:w-4" />
+                            </button>
+                          </div>
                         </div>
                       </th>
 
                       <td
                         className={cn(
                           METRIC_CELL,
-                          "md:left-[260px]",
+                          "md:left-[320px]",
                           habitComplete ? "text-emerald-600" : "text-slate-700",
                         )}
                         title={`Done on ${stat.doneCount} of ${stat.expectedDays} active days`}
@@ -436,7 +470,7 @@ export function MonthlyView({
                       <td
                         className={cn(
                           METRIC_CELL,
-                          "md:left-[324px]",
+                          "md:left-[384px]",
                           habitComplete ? "text-emerald-600" : "text-slate-800",
                         )}
                         title={`${stat.doneCount} of ${stat.expectedDays} active days`}
@@ -519,7 +553,7 @@ export function MonthlyView({
                   <td
                     className={cn(
                       FOOTER_METRIC,
-                      "left-[260px] text-slate-800",
+                      "left-[320px] text-slate-800",
                     )}
                   >
                     {monthStats.totalDone}
@@ -527,7 +561,7 @@ export function MonthlyView({
                   <td
                     className={cn(
                       FOOTER_METRIC,
-                      "left-[324px] text-slate-900",
+                      "left-[384px] text-slate-900",
                     )}
                   >
                     {formatPercentValue(monthStats.percent)}

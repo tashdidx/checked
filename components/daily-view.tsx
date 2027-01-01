@@ -3,6 +3,7 @@
 import { cn } from "@/lib/cn";
 import {
   addDays,
+  formatHabitTime,
   formatLongDate,
   formatPercentNumber,
   formatShortDate,
@@ -21,8 +22,10 @@ import {
   ChevronRightIcon,
   CloudIcon,
   InfoIcon,
+  PencilIcon,
   PlusIcon,
   SparklesIcon,
+  TrashIcon,
 } from "./icons";
 import { ProgressRing } from "./progress-ring";
 
@@ -36,6 +39,8 @@ type DailyViewProps = {
   onToggle: (habitId: string, dateKey: string) => void;
   onOpenMonthly: () => void;
   onAddHabit: () => void;
+  onEditHabit: (habitId: string) => void;
+  onDeleteHabit: (habitId: string) => void;
 };
 
 function progressMessage(done: number, total: number) {
@@ -60,6 +65,8 @@ export function DailyView({
   onToggle,
   onOpenMonthly,
   onAddHabit,
+  onEditHabit,
+  onDeleteHabit,
 }: DailyViewProps) {
   const isToday = dateKey === todayKey;
   const dayStats = getDayStats(habits, completions, dateKey);
@@ -85,9 +92,9 @@ export function DailyView({
   return (
     <main className="mx-auto w-full max-w-[1240px] flex-1 px-4 pb-16 pt-6 md:px-8 md:pt-9">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_332px] lg:gap-7">
-        <div className="min-w-0 space-y-5">
-          <section className="rise-in flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-            <div>
+        <div className="flex min-w-0 flex-col gap-5">
+          <section className="rise-in order-1 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+            <div className="hidden md:block">
               <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
                 {isToday ? "Today · " : ""}
                 {formatLongDate(dateKey)}
@@ -136,7 +143,7 @@ export function DailyView({
             </div>
           </section>
 
-          <section className="rise-in relative overflow-hidden rounded-[28px] bg-[#102356] p-6 text-white shadow-[0_28px_64px_-30px_rgba(15,34,87,0.7)] sm:p-8">
+          <section className="rise-in relative order-3 overflow-hidden rounded-[28px] bg-[#102356] p-6 text-white shadow-[0_28px_64px_-30px_rgba(15,34,87,0.7)] sm:p-8 md:order-2">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -right-20 -top-28 h-72 w-72 rounded-full bg-blue-500/25 blur-3xl"
@@ -193,13 +200,13 @@ export function DailyView({
             </div>
           </section>
 
-          <section className="rise-in overflow-hidden rounded-[26px] border border-black/[0.06] bg-white shadow-[0_24px_60px_-36px_rgba(15,23,42,0.35)]">
+          <section className="rise-in order-2 overflow-hidden rounded-[26px] border border-black/[0.06] bg-white shadow-[0_24px_60px_-36px_rgba(15,23,42,0.35)] md:order-3">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-7 sm:py-5">
               <div>
                 <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-slate-900">
                   {isToday ? "Today's checklist" : "Checklist for this day"}
                 </h2>
-                <p className="mt-0.5 text-[12.5px] leading-5 text-slate-500">
+                <p className="mt-0.5 hidden md:block text-[12.5px] leading-5 text-slate-500">
                   {isToday
                     ? "Tap a habit to mark it done. It updates Monthly automatically."
                     : "Tap a habit to update this day. Changes sync with Monthly."}
@@ -233,18 +240,19 @@ export function DailyView({
                 {activeHabits.map((habit) => {
                   const done = Boolean(completions[habit.id]?.[dateKey]);
                   return (
-                    <li key={habit.id}>
+                    <li
+                      key={habit.id}
+                      className={cn(
+                        "flex items-stretch transition-colors",
+                        done ? "bg-slate-50/60" : "hover:bg-slate-50/80",
+                      )}
+                    >
                       <button
                         type="button"
                         role="checkbox"
                         aria-checked={done}
                         onClick={() => onToggle(habit.id, dateKey)}
-                        className={cn(
-                          "group flex w-full items-center gap-3.5 px-5 py-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/35 sm:gap-4 sm:px-7",
-                          done
-                            ? "bg-slate-50/60"
-                            : "hover:bg-slate-50/80",
-                        )}
+                        className="group flex min-w-0 flex-1 items-center gap-3.5 px-5 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/35 sm:gap-4 md:pl-7 md:pr-3"
                       >
                         <span
                           className={cn(
@@ -257,22 +265,24 @@ export function DailyView({
                           <CheckIcon className="h-4 w-4" strokeWidth={3} />
                         </span>
 
-                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-                          {habit.time ? (
-                            <span
-                              className={cn(
-                                "rounded-lg px-2 py-1 font-mono text-[11.5px] font-medium tracking-tight ring-1",
-                                done
-                                  ? "bg-white text-slate-400 ring-slate-200/80"
-                                  : "bg-brand-soft text-brand ring-brand/10",
-                              )}
-                            >
-                              {habit.time}
-                            </span>
-                          ) : null}
+                        <span className="flex min-w-0 flex-1 items-center gap-3">
+                          <span className="flex w-[96px] shrink-0 items-center">
+                            {habit.time ? (
+                              <span
+                                className={cn(
+                                  "whitespace-nowrap rounded-lg px-2 py-1 font-mono text-[11px] font-medium tracking-tight ring-1",
+                                  done
+                                    ? "bg-white text-slate-400 ring-slate-200/80"
+                                    : "bg-brand-soft text-brand ring-brand/10",
+                                )}
+                              >
+                                {formatHabitTime(habit)}
+                              </span>
+                            ) : null}
+                          </span>
                           <span
                             className={cn(
-                              "text-[15px] font-medium leading-6 transition-colors",
+                              "min-w-0 text-[15px] font-medium leading-6 transition-colors",
                               done
                                 ? "text-slate-400 line-through decoration-slate-300 decoration-[1.5px]"
                                 : "text-slate-800",
@@ -293,6 +303,27 @@ export function DailyView({
                           {done ? "Done" : "Mark done"}
                         </span>
                       </button>
+
+                      <div className="hidden shrink-0 items-center gap-1 py-2 pr-6 md:flex">
+                        <button
+                          type="button"
+                          onClick={() => onEditHabit(habit.id)}
+                          aria-label={`Edit ${habit.name}`}
+                          title="Edit habit"
+                          className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-white hover:text-brand hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35"
+                        >
+                          <PencilIcon className="h-[15px] w-[15px]" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteHabit(habit.id)}
+                          aria-label={`Delete ${habit.name}`}
+                          title="Delete habit"
+                          className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+                        >
+                          <TrashIcon className="h-[15px] w-[15px]" />
+                        </button>
+                      </div>
                     </li>
                   );
                 })}

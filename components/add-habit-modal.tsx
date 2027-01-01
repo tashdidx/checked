@@ -1,17 +1,28 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { PlusIcon, XIcon } from "./icons";
+import type { Habit, HabitDraft } from "@/lib/habits";
+import { PencilIcon, PlusIcon, XIcon } from "./icons";
+import { TimeInput } from "./time-input";
 
 type AddHabitModalProps = {
   onClose: () => void;
-  onSubmit: (name: string, time?: string) => Promise<void> | void;
+  onSubmit: (draft: HabitDraft) => Promise<void> | void;
+  /** When provided, the dialog edits this habit instead of creating a new one. */
+  habit?: Habit;
 };
 
-export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
-  const [name, setName] = useState("");
-  const [time, setTime] = useState("");
+export function AddHabitModal({
+  onClose,
+  onSubmit,
+  habit,
+}: AddHabitModalProps) {
+  const isEditing = Boolean(habit);
+  const [name, setName] = useState(habit?.name ?? "");
+  const [time, setTime] = useState(habit?.time ?? "");
+  const [endTime, setEndTime] = useState(habit?.endTime ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [timeError, setTimeError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -20,6 +31,8 @@ export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
   const descriptionId = useId();
   const nameId = useId();
   const timeId = useId();
+  const endTimeId = useId();
+  const timeHintId = useId();
 
   useEffect(() => {
     const previousFocus =
@@ -54,16 +67,34 @@ export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
       return;
     }
 
+    const cleanTime = time.trim();
+    const cleanEndTime = endTime.trim();
+    if (cleanEndTime && !cleanTime) {
+      setTimeError("Add a start time before the end time.");
+      return;
+    }
+    if (cleanTime && cleanEndTime && cleanTime === cleanEndTime) {
+      setTimeError("End time must be different from the start time.");
+      return;
+    }
+
+    setTimeError(null);
     submittingRef.current = true;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      await onSubmit(trimmed, time || undefined);
+      await onSubmit({
+        name: trimmed,
+        ...(cleanTime ? { time: cleanTime } : {}),
+        ...(cleanTime && cleanEndTime ? { endTime: cleanEndTime } : {}),
+      });
     } catch (submitFailure) {
       setSubmitError(
         submitFailure instanceof Error
           ? submitFailure.message
-          : "Couldn't add the habit to Supabase. Please try again.",
+          : isEditing
+            ? "Couldn't save the habit to Supabase. Please try again."
+            : "Couldn't add the habit to Supabase. Please try again.",
       );
       submittingRef.current = false;
       setIsSubmitting(false);
@@ -89,21 +120,26 @@ export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-brand-soft text-brand">
-              <PlusIcon className="h-5 w-5" strokeWidth={2.2} />
+              {isEditing ? (
+                <PencilIcon className="h-5 w-5" strokeWidth={2.1} />
+              ) : (
+                <PlusIcon className="h-5 w-5" strokeWidth={2.2} />
+              )}
             </span>
             <div>
               <h2
                 id={titleId}
                 className="text-[19px] font-semibold tracking-[-0.02em] text-slate-900"
               >
-                Add a habit
+                {isEditing ? "Edit habit" : "Add a habit"}
               </h2>
               <p
                 id={descriptionId}
                 className="mt-1 text-[13px] leading-5 text-slate-500"
               >
-                It starts today. Earlier days stay empty and aren&apos;t counted
-                in progress.
+                {isEditing
+                  ? "Changes apply to Daily and Monthly. Your check-in history stays intact."
+                  : "It starts today. Earlier days stay empty and aren't counted in progress."}
               </p>
             </div>
           </div>
@@ -137,7 +173,7 @@ export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
                 if (error) setError(null);
                 if (submitError) setSubmitError(null);
               }}
-              maxLength={60}
+              maxLength={80}
               placeholder="e.g. Read 10 pages"
               autoComplete="off"
               aria-invalid={error ? true : undefined}
@@ -156,20 +192,79 @@ export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
           </div>
 
           <div>
-            <label
-              htmlFor={timeId}
-              className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500"
-            >
-              Time <span className="font-medium normal-case tracking-normal text-slate-400">(optional)</span>
-            </label>
-            <input
-              id={timeId}
-              name="habit-time"
-              type="time"
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
-              className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 font-mono text-[14px] text-slate-900 outline-none transition focus:border-brand/60 focus:ring-4 focus:ring-brand/10"
-            />
+            <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              Time frame{" "}
+              <span className="font-medium normal-case tracking-normal text-slate-400">
+                (optional)
+              </span>
+            </p>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+              <div>
+                <label
+                  htmlFor={timeId}
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-[0.08em] text-slate-400"
+                >
+                  From
+                </label>
+                <TimeInput
+                  id={timeId}
+                  name="habit-time"
+                  value={time}
+                  onChange={(nextTime) => {
+                    setTime(nextTime);
+                    if (!nextTime) setEndTime("");
+                    if (timeError) setTimeError(null);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  aria-invalid={timeError ? true : undefined}
+                  aria-describedby={timeError ? `${timeId}-error` : timeHintId}
+                  className="h-12 w-full rounded-xl border border-slate-200 bg-white px-3 font-mono text-[14px] text-slate-900 outline-none transition focus:border-brand/60 focus:ring-4 focus:ring-brand/10 aria-[invalid=true]:border-red-300 aria-[invalid=true]:ring-4 aria-[invalid=true]:ring-red-500/10 sm:px-4"
+                />
+              </div>
+              <span
+                aria-hidden="true"
+                className="pb-3.5 text-slate-300"
+              >
+                –
+              </span>
+              <div>
+                <label
+                  htmlFor={endTimeId}
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-[0.08em] text-slate-400"
+                >
+                  To
+                </label>
+                <TimeInput
+                  id={endTimeId}
+                  name="habit-end-time"
+                  value={endTime}
+                  onChange={(nextEndTime) => {
+                    setEndTime(nextEndTime);
+                    if (timeError) setTimeError(null);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  aria-invalid={timeError ? true : undefined}
+                  aria-describedby={timeError ? `${timeId}-error` : timeHintId}
+                  className="h-12 w-full rounded-xl border border-slate-200 bg-white px-3 font-mono text-[14px] text-slate-900 outline-none transition focus:border-brand/60 focus:ring-4 focus:ring-brand/10 aria-[invalid=true]:border-red-300 aria-[invalid=true]:ring-4 aria-[invalid=true]:ring-red-500/10 sm:px-4"
+                />
+              </div>
+            </div>
+            {timeError ? (
+              <p
+                id={`${timeId}-error`}
+                role="alert"
+                className="mt-1.5 text-[12.5px] font-medium text-red-600"
+              >
+                {timeError}
+              </p>
+            ) : (
+              <p
+                id={timeHintId}
+                className="mt-1.5 text-[11.5px] leading-4 text-slate-400"
+              >
+                Set only From for a single time, or both for a from–to frame.
+              </p>
+            )}
           </div>
 
           {submitError ? (
@@ -196,10 +291,18 @@ export function AddHabitModal({ onClose, onSubmit }: AddHabitModalProps) {
               aria-busy={isSubmitting}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-[0_10px_24px_-10px_rgba(29,78,216,0.85)] transition-all hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
             >
-              {isSubmitting ? null : (
+              {isSubmitting ? null : isEditing ? (
+                <PencilIcon className="h-4 w-4" strokeWidth={2.1} />
+              ) : (
                 <PlusIcon className="h-4 w-4" strokeWidth={2.4} />
               )}
-              {isSubmitting ? "Adding…" : "Add habit"}
+              {isSubmitting
+                ? isEditing
+                  ? "Saving…"
+                  : "Adding…"
+                : isEditing
+                  ? "Save changes"
+                  : "Add habit"}
             </button>
           </div>
         </form>

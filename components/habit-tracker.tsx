@@ -10,8 +10,10 @@ import {
 import {
   addHabit,
   completeOnboarding,
+  deleteHabit,
   retryTrackerConnection,
   toggleHabitCompletion,
+  updateHabit,
   useTrackerSnapshot,
 } from "@/lib/tracker-store";
 import { useToday } from "@/lib/use-today";
@@ -20,6 +22,7 @@ import { AppHeader, type SyncStatus, type TrackerView } from "./app-header";
 import { Brand } from "./brand";
 import { ConnectionGate } from "./connection-gate";
 import { DailyView } from "./daily-view";
+import { DeleteHabitModal } from "./delete-habit-modal";
 import { AlertTriangleIcon, CheckIcon } from "./icons";
 import { MonthlyView } from "./monthly-view";
 import { Onboarding } from "./onboarding";
@@ -52,6 +55,8 @@ function TrackerWorkspace({
   const [dailyDate, setDailyDate] = useState(today);
   const [monthKey, setMonthKey] = useState(() => today.slice(0, 7));
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
+  const [deletingHabitId, setDeletingHabitId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,6 +67,21 @@ function TrackerWorkspace({
 
   const openAddModal = useCallback(() => setIsAddOpen(true), []);
   const closeAddModal = useCallback(() => setIsAddOpen(false), []);
+  const openEditModal = useCallback((habitId: string) => {
+    setEditingHabitId(habitId);
+  }, []);
+  const closeEditModal = useCallback(() => setEditingHabitId(null), []);
+  const openDeleteModal = useCallback((habitId: string) => {
+    setDeletingHabitId(habitId);
+  }, []);
+  const closeDeleteModal = useCallback(() => setDeletingHabitId(null), []);
+
+  const editingHabit = editingHabitId
+    ? (state.habits.find((habit) => habit.id === editingHabitId) ?? null)
+    : null;
+  const deletingHabit = deletingHabitId
+    ? (state.habits.find((habit) => habit.id === deletingHabitId) ?? null)
+    : null;
 
   const handleOnboardingComplete = useCallback(
     async (drafts: HabitDraft[]) => {
@@ -74,14 +94,35 @@ function TrackerWorkspace({
   );
 
   const handleAddHabit = useCallback(
-    async (name: string, time?: string) => {
-      await addHabit({ name, ...(time ? { time } : {}) }, today);
+    async (draft: HabitDraft) => {
+      await addHabit(draft, today);
       setIsAddOpen(false);
       setDailyDate(today);
       setMonthKey(today.slice(0, 7));
-      setToast(`${name.trim()} added · starts today`);
+      setToast(`${draft.name.trim()} added · starts today`);
     },
     [today],
+  );
+
+  const handleEditHabit = useCallback(
+    async (draft: HabitDraft) => {
+      if (!editingHabitId) return;
+      await updateHabit(editingHabitId, draft);
+      setEditingHabitId(null);
+      setToast(`${draft.name.trim()} updated`);
+    },
+    [editingHabitId],
+  );
+
+  const handleDeleteHabit = useCallback(
+    async (habitId: string) => {
+      const habit = state.habits.find((item) => item.id === habitId);
+      await deleteHabit(habitId);
+      setDeletingHabitId(null);
+      if (editingHabitId === habitId) setEditingHabitId(null);
+      setToast(habit ? `${habit.name} deleted` : "Habit deleted");
+    },
+    [state.habits, editingHabitId],
   );
 
   const handleToggle = useCallback(
@@ -126,8 +167,28 @@ function TrackerWorkspace({
     setView("daily");
   }, [today]);
 
+  const toastNode = toast ? (
+    <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex justify-center px-4">
+      <div
+        role="status"
+        aria-live="polite"
+        className="toast-in inline-flex items-center gap-2.5 rounded-full bg-slate-900 py-2.5 pl-3 pr-4 text-[12.5px] font-medium text-white shadow-[0_18px_40px_-14px_rgba(15,23,42,0.65)]"
+      >
+        <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-500/20 text-emerald-300">
+          <CheckIcon className="h-3.5 w-3.5" strokeWidth={2.6} />
+        </span>
+        {toast}
+      </div>
+    </div>
+  ) : null;
+
   if (!state.onboarded || state.habits.length === 0) {
-    return <Onboarding onComplete={handleOnboardingComplete} />;
+    return (
+      <>
+        <Onboarding onComplete={handleOnboardingComplete} />
+        {toastNode}
+      </>
+    );
   }
 
   const earliestHabitDate = getEarliestHabitDate(state.habits, today);
@@ -180,6 +241,8 @@ function TrackerWorkspace({
           onToggle={handleToggle}
           onOpenMonthly={handleOpenMonthly}
           onAddHabit={openAddModal}
+          onEditHabit={openEditModal}
+          onDeleteHabit={openDeleteModal}
         />
       ) : (
         <MonthlyView
@@ -192,6 +255,8 @@ function TrackerWorkspace({
           onMonthChange={setMonthKey}
           onToggle={handleToggle}
           onOpenToday={handleOpenToday}
+          onEditHabit={openEditModal}
+          onDeleteHabit={openDeleteModal}
         />
       )}
 
@@ -199,20 +264,25 @@ function TrackerWorkspace({
         <AddHabitModal onClose={closeAddModal} onSubmit={handleAddHabit} />
       ) : null}
 
-      {toast ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex justify-center px-4">
-          <div
-            role="status"
-            aria-live="polite"
-            className="toast-in inline-flex items-center gap-2.5 rounded-full bg-slate-900 py-2.5 pl-3 pr-4 text-[12.5px] font-medium text-white shadow-[0_18px_40px_-14px_rgba(15,23,42,0.65)]"
-          >
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-500/20 text-emerald-300">
-              <CheckIcon className="h-3.5 w-3.5" strokeWidth={2.6} />
-            </span>
-            {toast}
-          </div>
-        </div>
+      {editingHabit ? (
+        <AddHabitModal
+          key={editingHabit.id}
+          habit={editingHabit}
+          onClose={closeEditModal}
+          onSubmit={handleEditHabit}
+        />
       ) : null}
+
+      {deletingHabit ? (
+        <DeleteHabitModal
+          key={deletingHabit.id}
+          habit={deletingHabit}
+          onClose={closeDeleteModal}
+          onConfirm={handleDeleteHabit}
+        />
+      ) : null}
+
+      {toastNode}
     </>
   );
 }

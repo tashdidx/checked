@@ -6,6 +6,7 @@ import {
   EMPTY_STATE,
   makeHabit,
   sanitizeTrackerState,
+  validateHabitDraft,
   type Completions,
   type Habit,
   type HabitDraft,
@@ -35,6 +36,7 @@ type HabitRow = {
   id: string;
   name: string;
   time: string | null;
+  end_time?: string | null;
   created_on: string;
   position: number;
 };
@@ -91,6 +93,9 @@ export function describeTrackerError(error: unknown) {
       message,
     )
   ) {
+    if (/end_time/i.test(message)) {
+      return "Time frames need one quick Supabase update. Run supabase/schema.sql in the Supabase SQL editor, then try again.";
+    }
     return "Supabase is connected, but the tracker tables are missing. Run supabase/schema.sql in the Supabase SQL editor, then try again.";
   }
   if (/Invalid API key|invalid api key|Invalid JWT|JWT expired/i.test(message)) {
@@ -114,7 +119,7 @@ async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
   const [habitsResult, completionsResult] = await Promise.all([
     client
       .from("habits")
-      .select("id, name, time, created_on, position")
+      .select("*")
       .order("position", { ascending: true })
       .order("inserted_at", { ascending: true }),
     client.from("habit_completions").select("habit_id, completed_on"),
@@ -130,6 +135,9 @@ async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
     id: row.id,
     name: row.name,
     ...(row.time ? { time: row.time } : {}),
+    ...(row.time && row.end_time && row.end_time !== row.time
+      ? { endTime: row.end_time }
+      : {}),
     createdAt: row.created_on,
   }));
 
@@ -175,6 +183,7 @@ async function importLegacyState(
     id: habit.id,
     name: habit.name,
     time: habit.time ?? null,
+    ...(habit.endTime ? { end_time: habit.endTime } : {}),
     created_on: habit.createdAt,
     position: index,
   }));
@@ -474,6 +483,7 @@ export async function completeOnboarding(
     id: habit.id,
     name: habit.name,
     time: habit.time ?? null,
+    ...(habit.endTime ? { end_time: habit.endTime } : {}),
     created_on: habit.createdAt,
     position: existing.habits.length + index,
   }));
@@ -514,6 +524,7 @@ export async function addHabit(
     id: habit.id,
     name: habit.name,
     time: habit.time ?? null,
+    ...(habit.endTime ? { end_time: habit.endTime } : {}),
     created_on: habit.createdAt,
     position: existing.habits.length,
   };
@@ -531,6 +542,111 @@ export async function addHabit(
       ...latest,
       onboarded: true,
       habits: [...latest.habits, habit],
+    });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Rename or reschedule an existing habit. History and check-ins stay intact. */
+export async function updateHabit(
+  habitId: string,
+  draft: HabitDraft,
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const existing = snapshot.state;
+  if (!existing) throw new Error("The tracker is still loading.");
+
+  const habit = existing.habits.find((item) => item.id === habitId);
+  if (!habit) throw new Error("That habit no longer exists.");
+
+  const clean = validateHabitDraft(draft);
+  const name = clean.name;
+  const time = clean.time ?? null;
+  const endTime = clean.endTime ?? null;
+  const previousEndTime = habit.endTime ?? null;
+
+  const unchanged =
+    habit.name === name &&
+    (habit.time ?? null) === time &&
+    previousEndTime === endTime;
+  if (unchanged) return;
+
+  const update: { name: string; time: string | null; end_time?: string | null } =
+    { name, time };
+  // Only mention end_time when it adds, changes, or clears a time frame. This
+  // keeps edits working even before the optional end_time column is added.
+  if (endTime !== null || previousEndTime !== null) {
+    update.end_time = endTime;
+  }
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { data, error } = await client
+        .from("habits")
+        .update(update)
+        .eq("id", habitId)
+        .select("id");
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("That habit no longer exists.");
+      }
+    });
+
+    const latest = snapshot.state ?? existing;
+    applyState({
+      ...latest,
+      habits: latest.habits.map((item) => {
+        if (item.id !== habitId) return item;
+        return {
+          id: item.id,
+          name,
+          ...(time ? { time } : {}),
+          ...(time && endTime ? { endTime } : {}),
+          createdAt: item.createdAt,
+        };
+      }),
+    });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Delete a habit and its check-in history. */
+export async function deleteHabit(habitId: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const existing = snapshot.state;
+  if (!existing) throw new Error("The tracker is still loading.");
+  if (!existing.habits.some((item) => item.id === habitId)) return;
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { error } = await client
+        .from("habits")
+        .delete()
+        .eq("id", habitId);
+      if (error) throw error;
+    });
+
+    const latest = snapshot.state ?? existing;
+    const habits = latest.habits.filter((item) => item.id !== habitId);
+    const completions = { ...latest.completions };
+    delete completions[habitId];
+
+    applyState({
+      onboarded: habits.length > 0,
+      habits,
+      completions,
     });
   } catch (error) {
     throw new Error(describeTrackerError(error));

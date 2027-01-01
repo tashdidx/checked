@@ -13,10 +13,34 @@ create table if not exists public.habits (
   time text check (
     time is null or time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
   ),
+  end_time text check (
+    end_time is null or end_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+  ),
   created_on date not null,
   position integer not null default 0,
   inserted_at timestamptz not null default now()
 );
+
+-- Safe upgrade for projects created before time frames were added.
+alter table public.habits add column if not exists end_time text;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'habits_end_time_check'
+      and conrelid = 'public.habits'::regclass
+  ) then
+    alter table public.habits
+      add constraint habits_end_time_check
+      check (
+        end_time is null
+        or end_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+      );
+  end if;
+end
+$$;
 
 create table if not exists public.habit_completions (
   habit_id text not null references public.habits (id) on delete cascade,

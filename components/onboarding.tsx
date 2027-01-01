@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import {
   SUGGESTED_HABITS,
   createId,
+  formatHabitTime,
   type HabitDraft,
 } from "@/lib/habits";
 import { Brand } from "./brand";
@@ -18,11 +19,13 @@ import {
   PlusIcon,
   XIcon,
 } from "./icons";
+import { TimeInput } from "./time-input";
 
 type CustomHabit = {
   id: string;
   name: string;
   time?: string;
+  endTime?: string;
   selected: boolean;
 };
 
@@ -55,11 +58,13 @@ export function Onboarding({
   const [customHabits, setCustomHabits] = useState<CustomHabit[]>([]);
   const [customName, setCustomName] = useState("");
   const [customTime, setCustomTime] = useState("");
+  const [customEndTime, setCustomEndTime] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const nameId = useId();
   const timeId = useId();
+  const endTimeId = useId();
   const errorId = useId();
 
   const allSelected = SUGGESTED_HABITS.every((habit) =>
@@ -119,6 +124,14 @@ export function Onboarding({
       setError("That habit is already on your list.");
       return;
     }
+    if (customEndTime && !customTime) {
+      setError("Add a start time before the end time.");
+      return;
+    }
+    if (customTime && customEndTime && customTime === customEndTime) {
+      setError("End time must be different from the start time.");
+      return;
+    }
 
     setCustomHabits((current) => [
       ...current,
@@ -126,11 +139,13 @@ export function Onboarding({
         id: createId(),
         name: trimmed,
         ...(customTime ? { time: customTime } : {}),
+        ...(customTime && customEndTime ? { endTime: customEndTime } : {}),
         selected: true,
       },
     ]);
     setCustomName("");
     setCustomTime("");
+    setCustomEndTime("");
     setError(null);
   }
 
@@ -142,6 +157,7 @@ export function Onboarding({
         drafts.push({
           name: habit.name,
           ...(habit.time ? { time: habit.time } : {}),
+          ...(habit.time && habit.endTime ? { endTime: habit.endTime } : {}),
         });
       }
     }
@@ -150,6 +166,7 @@ export function Onboarding({
         drafts.push({
           name: habit.name,
           ...(habit.time ? { time: habit.time } : {}),
+          ...(habit.time && habit.endTime ? { endTime: habit.endTime } : {}),
         });
       }
     }
@@ -282,7 +299,7 @@ export function Onboarding({
                               : "bg-slate-100 text-slate-500 ring-slate-200/70",
                           )}
                         >
-                          {habit.time}
+                          {formatHabitTime(habit)}
                         </span>
                       ) : null}
                       <span
@@ -336,7 +353,7 @@ export function Onboarding({
                       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         {habit.time ? (
                           <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-brand ring-1 ring-brand/10">
-                            {habit.time}
+                            {formatHabitTime(habit)}
                           </span>
                         ) : null}
                         <span className="break-words text-[13.5px] font-medium leading-5 text-slate-900">
@@ -365,7 +382,7 @@ export function Onboarding({
             <form
               onSubmit={handleAddCustom}
               noValidate
-              className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_112px_auto]"
+              className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_104px_auto_104px_auto]"
             >
               <label htmlFor={nameId} className="sr-only">
                 Custom habit name
@@ -378,22 +395,44 @@ export function Onboarding({
                   setCustomName(event.target.value);
                   if (error) setError(null);
                 }}
-                maxLength={60}
+                maxLength={80}
                 autoComplete="off"
                 placeholder="e.g. Drink 2L water"
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? errorId : undefined}
-                className="col-span-2 h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-[13.5px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand/60 focus:ring-4 focus:ring-brand/10 sm:col-span-1"
+                className="h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-[13.5px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand/60 focus:ring-4 focus:ring-brand/10"
               />
               <label htmlFor={timeId} className="sr-only">
-                Custom habit time (optional)
+                Custom habit start time (optional)
               </label>
-              <input
+              <TimeInput
                 id={timeId}
-                type="time"
                 value={customTime}
-                onChange={(event) => setCustomTime(event.target.value)}
-                aria-label="Optional time"
+                onChange={(nextTime) => {
+                  setCustomTime(nextTime);
+                  if (!nextTime) setCustomEndTime("");
+                  if (error) setError(null);
+                }}
+                aria-label="Optional start time"
+                className="h-11 rounded-xl border border-slate-200 bg-white px-3 font-mono text-[12.5px] text-slate-700 outline-none transition focus:border-brand/60 focus:ring-4 focus:ring-brand/10"
+              />
+              <span
+                aria-hidden="true"
+                className="hidden items-center justify-center text-slate-300 sm:flex"
+              >
+                –
+              </span>
+              <label htmlFor={endTimeId} className="sr-only">
+                Custom habit end time (optional)
+              </label>
+              <TimeInput
+                id={endTimeId}
+                value={customEndTime}
+                onChange={(nextEndTime) => {
+                  setCustomEndTime(nextEndTime);
+                  if (error) setError(null);
+                }}
+                aria-label="Optional end time"
                 className="h-11 rounded-xl border border-slate-200 bg-white px-3 font-mono text-[12.5px] text-slate-700 outline-none transition focus:border-brand/60 focus:ring-4 focus:ring-brand/10"
               />
               <button
@@ -414,7 +453,8 @@ export function Onboarding({
               </p>
             ) : (
               <p className="mt-2 text-[11.5px] text-slate-400">
-                Time is optional. New habits begin today.
+                Time or a from–to time frame is optional. New habits begin
+                today.
               </p>
             )}
           </div>
