@@ -5,15 +5,22 @@ import {
   getEarliestHabitDate,
   getMonthInfoFromKey,
   type HabitDraft,
+  type JournalEntry,
+  type RuleDraft,
   type TrackerState,
 } from "@/lib/habits";
 import {
   addHabit,
+  addRule,
   completeOnboarding,
   deleteHabit,
+  deleteRule,
+  reorderRules,
   retryTrackerConnection,
+  saveJournalEntry,
   toggleHabitCompletion,
   updateHabit,
+  updateRule,
   useTrackerSnapshot,
 } from "@/lib/tracker-store";
 import { useToday } from "@/lib/use-today";
@@ -24,6 +31,7 @@ import { ConnectionGate } from "./connection-gate";
 import { DailyView } from "./daily-view";
 import { DeleteHabitModal } from "./delete-habit-modal";
 import { AlertTriangleIcon, CheckIcon } from "./icons";
+import { JournalView } from "./journal-view";
 import { MonthlyView } from "./monthly-view";
 import { Onboarding } from "./onboarding";
 
@@ -136,9 +144,43 @@ function TrackerWorkspace({
     [state.habits, today],
   );
 
+  const handleSaveJournal = useCallback(
+    async (dateKey: string, entry: JournalEntry) => {
+      await saveJournalEntry(dateKey, entry);
+    },
+    [],
+  );
+
+  const handleAddRule = useCallback(async (draft: RuleDraft) => {
+    await addRule(draft);
+    setToast("Rule added");
+  }, []);
+
+  const handleUpdateRule = useCallback(
+    async (ruleId: string, draft: RuleDraft) => {
+      await updateRule(ruleId, draft);
+      setToast("Rule updated");
+    },
+    [],
+  );
+
+  const handleReorderRules = useCallback(async (orderedIds: string[]) => {
+    await reorderRules(orderedIds);
+  }, []);
+
+  const handleDeleteRule = useCallback(async (ruleId: string) => {
+    await deleteRule(ruleId);
+    setToast("Rule deleted");
+  }, []);
+
   const handleViewChange = useCallback(
     (nextView: TrackerView) => {
       if (nextView === view) return;
+
+      if (nextView === "journal") {
+        setView(nextView);
+        return;
+      }
 
       if (nextView === "monthly") {
         setMonthKey(dailyDate.slice(0, 7));
@@ -234,6 +276,7 @@ function TrackerWorkspace({
         <DailyView
           habits={state.habits}
           completions={state.completions}
+          rules={state.rules}
           dateKey={dailyDate}
           todayKey={today}
           minDateKey={earliestDate}
@@ -243,8 +286,12 @@ function TrackerWorkspace({
           onAddHabit={openAddModal}
           onEditHabit={openEditModal}
           onDeleteHabit={openDeleteModal}
+          onAddRule={handleAddRule}
+          onUpdateRule={handleUpdateRule}
+          onReorderRules={handleReorderRules}
+          onDeleteRule={handleDeleteRule}
         />
-      ) : (
+      ) : view === "monthly" ? (
         <MonthlyView
           habits={state.habits}
           completions={state.completions}
@@ -257,6 +304,12 @@ function TrackerWorkspace({
           onOpenToday={handleOpenToday}
           onEditHabit={openEditModal}
           onDeleteHabit={openDeleteModal}
+        />
+      ) : (
+        <JournalView
+          journal={state.journal}
+          todayKey={today}
+          onSave={handleSaveJournal}
         />
       )}
 

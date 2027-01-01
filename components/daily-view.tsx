@@ -13,6 +13,8 @@ import {
   getMonthStats,
   type Completions,
   type Habit,
+  type Rule,
+  type RuleDraft,
 } from "@/lib/habits";
 import {
   ArrowUpRightIcon,
@@ -28,10 +30,12 @@ import {
   TrashIcon,
 } from "./icons";
 import { ProgressRing } from "./progress-ring";
+import { RulesSection } from "./rules-section";
 
 type DailyViewProps = {
   habits: Habit[];
   completions: Completions;
+  rules: Rule[];
   dateKey: string;
   todayKey: string;
   minDateKey: string;
@@ -41,6 +45,10 @@ type DailyViewProps = {
   onAddHabit: () => void;
   onEditHabit: (habitId: string) => void;
   onDeleteHabit: (habitId: string) => void;
+  onAddRule: (draft: RuleDraft) => Promise<void> | void;
+  onUpdateRule: (ruleId: string, draft: RuleDraft) => Promise<void> | void;
+  onReorderRules: (orderedIds: string[]) => Promise<void> | void;
+  onDeleteRule: (ruleId: string) => Promise<void> | void;
 };
 
 function progressMessage(done: number, total: number) {
@@ -58,6 +66,7 @@ function progressMessage(done: number, total: number) {
 export function DailyView({
   habits,
   completions,
+  rules,
   dateKey,
   todayKey,
   minDateKey,
@@ -67,6 +76,10 @@ export function DailyView({
   onAddHabit,
   onEditHabit,
   onDeleteHabit,
+  onAddRule,
+  onUpdateRule,
+  onReorderRules,
+  onDeleteRule,
 }: DailyViewProps) {
   const isToday = dateKey === todayKey;
   const dayStats = getDayStats(habits, completions, dateKey);
@@ -360,6 +373,17 @@ export function DailyView({
               </button>
             </div>
           </section>
+
+          <div className="order-4">
+            <RulesSection
+              habits={habits}
+              rules={rules}
+              onAddRule={onAddRule}
+              onUpdateRule={onUpdateRule}
+              onReorderRules={onReorderRules}
+              onDeleteRule={onDeleteRule}
+            />
+          </div>
         </div>
 
         <aside className="rise-in min-w-0 space-y-5">

@@ -168,6 +168,36 @@ export function InfoIcon(props: IconProps) {
   );
 }
 
+export function GripIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"
+        strokeWidth={2.6}
+      />
+    </IconBase>
+  );
+}
+
+export function RulesIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2" />
+    </IconBase>
+  );
+}
+
+export function JournalIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
+      <path d="M8 7h8M8 11h6" />
+    </IconBase>
+  );
+}
+
 export function PencilIcon(props: IconProps) {
   return (
     <IconBase {...props}>

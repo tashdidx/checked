@@ -4,12 +4,19 @@ import { useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   EMPTY_STATE,
+  createId,
   makeHabit,
   sanitizeTrackerState,
   validateHabitDraft,
+  validateRuleDraft,
+  isValidDateKey,
   type Completions,
   type Habit,
   type HabitDraft,
+  type JournalEntries,
+  type JournalEntry,
+  type Rule,
+  type RuleDraft,
   type TrackerState,
 } from "./habits";
 import { getSupabaseClient } from "./supabase";
@@ -46,6 +53,32 @@ type CompletionRow = {
   completed_on: string;
 };
 
+type JournalRow = {
+  entry_date: string;
+  progress: string | null;
+  thoughts: string | null;
+};
+
+type RuleRow = {
+  id: string;
+  text: string;
+  habit_id: string | null;
+  position?: number | null;
+};
+
+const JOURNAL_MAX_LENGTH = 20_000;
+
+function isMissingTableError(error: unknown) {
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === "42P01" || code === "PGRST205") return true;
+  }
+  const message = rawMessage(error);
+  return /Could not find the table|relation .* does not exist|schema cache/i.test(
+    message,
+  );
+}
+
 const INITIAL_SNAPSHOT: TrackerSnapshot = {
   status: "loading",
   state: null,
@@ -63,6 +96,8 @@ let pendingWrites = 0;
 let refreshAfterWrites = false;
 let writeChain: Promise<unknown> = Promise.resolve();
 let windowListenersAttached = false;
+let journalTableAvailable = false;
+let rulesTableAvailable = false;
 
 const listeners = new Set<() => void>();
 
@@ -88,6 +123,12 @@ function rawMessage(error: unknown) {
 export function describeTrackerError(error: unknown) {
   const message = rawMessage(error);
 
+  if (/journal_entries/i.test(message) && isMissingTableError(error)) {
+    return "Journal needs one quick Supabase update. Run supabase/schema.sql in the Supabase SQL editor, then try again.";
+  }
+  if (/tracker_rules/i.test(message) && isMissingTableError(error)) {
+    return "Rules need one quick Supabase update. Run supabase/schema.sql in the Supabase SQL editor, then try again.";
+  }
   if (
     /Could not find the table|relation .* does not exist|schema cache/i.test(
       message,
@@ -116,17 +157,46 @@ export function describeTrackerError(error: unknown) {
 }
 
 async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
-  const [habitsResult, completionsResult] = await Promise.all([
-    client
-      .from("habits")
-      .select("*")
-      .order("position", { ascending: true })
-      .order("inserted_at", { ascending: true }),
-    client.from("habit_completions").select("habit_id, completed_on"),
-  ]);
+  const [habitsResult, completionsResult, journalResult, rulesResult] =
+    await Promise.all([
+      client
+        .from("habits")
+        .select("*")
+        .order("position", { ascending: true })
+        .order("inserted_at", { ascending: true }),
+      client.from("habit_completions").select("habit_id, completed_on"),
+      client
+        .from("journal_entries")
+        .select("entry_date, progress, thoughts")
+        .order("entry_date", { ascending: true }),
+      client
+        .from("tracker_rules")
+        .select("*")
+        .order("inserted_at", { ascending: true }),
+    ]);
 
   if (habitsResult.error) throw habitsResult.error;
   if (completionsResult.error) throw completionsResult.error;
+
+  let journalRows: JournalRow[] = [];
+  if (journalResult.error) {
+    // The journal table is added by re-running schema.sql. Until then the
+    // rest of the tracker should keep working normally.
+    if (!isMissingTableError(journalResult.error)) throw journalResult.error;
+    journalTableAvailable = false;
+  } else {
+    journalTableAvailable = true;
+    journalRows = (journalResult.data ?? []) as JournalRow[];
+  }
+
+  let ruleRows: RuleRow[] = [];
+  if (rulesResult.error) {
+    if (!isMissingTableError(rulesResult.error)) throw rulesResult.error;
+    rulesTableAvailable = false;
+  } else {
+    rulesTableAvailable = true;
+    ruleRows = (rulesResult.data ?? []) as RuleRow[];
+  }
 
   const habitRows = (habitsResult.data ?? []) as HabitRow[];
   const completionRows = (completionsResult.data ?? []) as CompletionRow[];
@@ -148,10 +218,42 @@ async function fetchRemoteState(client: SupabaseClient): Promise<TrackerState> {
     completions[row.habit_id] = dates;
   }
 
+  const journal: JournalEntries = {};
+  for (const row of journalRows) {
+    if (!isValidDateKey(row.entry_date)) continue;
+    const progress = row.progress ?? "";
+    const thoughts = row.thoughts ?? "";
+    if (!progress && !thoughts) continue;
+    journal[row.entry_date] = { progress, thoughts };
+  }
+
+  // Sort by position when the column exists; rows without one keep insertion
+  // order at the end so the app works before the schema is re-run.
+  const orderedRuleRows = [...ruleRows].sort((a, b) => {
+    const aPos =
+      typeof a.position === "number" ? a.position : Number.MAX_SAFE_INTEGER;
+    const bPos =
+      typeof b.position === "number" ? b.position : Number.MAX_SAFE_INTEGER;
+    return aPos - bPos;
+  });
+  const rules: Rule[] = [];
+  for (const row of orderedRuleRows) {
+    if (typeof row.id !== "string" || !row.id) continue;
+    const text = typeof row.text === "string" ? row.text : "";
+    if (!text) continue;
+    rules.push({
+      id: row.id,
+      text,
+      ...(row.habit_id ? { habitId: row.habit_id } : {}),
+    });
+  }
+
   return {
     onboarded: habits.length > 0,
     habits,
     completions,
+    journal,
+    rules,
   };
 }
 
@@ -337,8 +439,22 @@ function subscribeRealtime(client: SupabaseClient) {
       "postgres_changes",
       { event: "*", schema: "public", table: "habit_completions" },
       () => scheduleRefresh(),
-    )
-    .subscribe();
+    );
+  if (journalTableAvailable) {
+    activeChannel = activeChannel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "journal_entries" },
+      () => scheduleRefresh(),
+    );
+  }
+  if (rulesTableAvailable) {
+    activeChannel = activeChannel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "tracker_rules" },
+      () => scheduleRefresh(),
+    );
+  }
+  activeChannel = activeChannel.subscribe();
 }
 
 async function start() {
@@ -497,9 +613,9 @@ export async function completeOnboarding(
 
     const latest = snapshot.state ?? existing;
     applyState({
+      ...latest,
       onboarded: true,
       habits: [...latest.habits, ...newHabits],
-      completions: latest.completions,
     });
   } catch (error) {
     throw new Error(describeTrackerError(error));
@@ -642,11 +758,19 @@ export async function deleteHabit(habitId: string): Promise<void> {
     const habits = latest.habits.filter((item) => item.id !== habitId);
     const completions = { ...latest.completions };
     delete completions[habitId];
+    // Linked rules become general rules when their habit is removed.
+    const rules = latest.rules.map((rule) =>
+      rule.habitId === habitId
+        ? { id: rule.id, text: rule.text }
+        : rule,
+    );
 
     applyState({
+      ...latest,
       onboarded: habits.length > 0,
       habits,
       completions,
+      rules,
     });
   } catch (error) {
     throw new Error(describeTrackerError(error));
@@ -719,6 +843,265 @@ export async function toggleHabitCompletion(
   if (!state) return;
   const nextDone = !Boolean(state.completions[habitId]?.[dateKey]);
   return setHabitCompletion(habitId, dateKey, nextDone, todayKey);
+}
+
+/** Add a general rule or a rule linked to one existing habit. */
+export async function addRule(draft: RuleDraft): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const clean = validateRuleDraft(draft);
+  const habitId =
+    clean.habitId && state.habits.some((habit) => habit.id === clean.habitId)
+      ? clean.habitId
+      : undefined;
+  const rule: Rule = {
+    id: createId(),
+    text: clean.text,
+    ...(habitId ? { habitId } : {}),
+  };
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { error } = await client.from("tracker_rules").insert({
+        id: rule.id,
+        text: rule.text,
+        habit_id: habitId ?? null,
+        position: state.rules.length,
+      });
+      if (error) throw error;
+    });
+
+    const latest = snapshot.state ?? state;
+    if (latest.rules.some((item) => item.id === rule.id)) return;
+    applyState({ ...latest, rules: [...latest.rules, rule] });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Edit a rule's text or which habit it belongs to. */
+export async function updateRule(
+  ruleId: string,
+  draft: RuleDraft,
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const existing = state.rules.find((rule) => rule.id === ruleId);
+  if (!existing) throw new Error("That rule no longer exists.");
+
+  const clean = validateRuleDraft(draft);
+  const habitId =
+    clean.habitId && state.habits.some((habit) => habit.id === clean.habitId)
+      ? clean.habitId
+      : undefined;
+
+  if (existing.text === clean.text && existing.habitId === habitId) {
+    return;
+  }
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { data, error } = await client
+        .from("tracker_rules")
+        .update({ text: clean.text, habit_id: habitId ?? null })
+        .eq("id", ruleId)
+        .select("id");
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error("That rule no longer exists.");
+      }
+    });
+
+    const latest = snapshot.state ?? state;
+    applyState({
+      ...latest,
+      rules: latest.rules.map((rule) =>
+        rule.id === ruleId
+          ? {
+              id: rule.id,
+              text: clean.text,
+              ...(habitId ? { habitId } : {}),
+            }
+          : rule,
+      ),
+    });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+function sameRuleOrder(a: Rule[], b: Rule[]) {
+  return (
+    a.length === b.length && a.every((rule, index) => rule.id === b[index]?.id)
+  );
+}
+
+/** Persist a new drag-and-drop order for the rules. */
+export async function reorderRules(orderedIds: string[]): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const previous = state.rules;
+  const remaining = new Map(previous.map((rule) => [rule.id, rule]));
+  const next: Rule[] = [];
+  for (const id of orderedIds) {
+    const rule = remaining.get(id);
+    if (!rule) continue;
+    next.push(rule);
+    remaining.delete(id);
+  }
+  for (const rule of previous) {
+    if (remaining.has(rule.id)) next.push(rule);
+  }
+  if (sameRuleOrder(previous, next)) return;
+
+  beginWrite();
+  applyState({ ...state, rules: next });
+
+  try {
+    await enqueueWrite(async () => {
+      for (const [index, rule] of next.entries()) {
+        const { error } = await client
+          .from("tracker_rules")
+          .update({ position: index })
+          .eq("id", rule.id);
+        if (error) throw error;
+      }
+    });
+  } catch (error) {
+    const latest = snapshot.state;
+    if (latest && sameRuleOrder(latest.rules, next)) {
+      applyState({ ...latest, rules: previous });
+    }
+    const message = describeTrackerError(error);
+    setSnapshot({ ...snapshot, syncError: message });
+    throw new Error(message);
+  } finally {
+    endWrite();
+  }
+}
+
+/** Remove a rule. Linked habits are not affected. */
+export async function deleteRule(ruleId: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+  if (!state.rules.some((rule) => rule.id === ruleId)) return;
+
+  beginWrite();
+  try {
+    await enqueueWrite(async () => {
+      const { error } = await client
+        .from("tracker_rules")
+        .delete()
+        .eq("id", ruleId);
+      if (error) throw error;
+    });
+
+    const latest = snapshot.state ?? state;
+    applyState({
+      ...latest,
+      rules: latest.rules.filter((rule) => rule.id !== ruleId),
+    });
+  } catch (error) {
+    throw new Error(describeTrackerError(error));
+  } finally {
+    endWrite();
+  }
+}
+
+/** Save a day's journal entry (progress + thoughts). Empty entries are removed. */
+export async function saveJournalEntry(
+  dateKey: string,
+  entry: JournalEntry,
+): Promise<void> {
+  if (!isValidDateKey(dateKey)) throw new Error("That date doesn't look valid.");
+
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase isn't configured yet.");
+
+  const state = snapshot.state;
+  if (!state) throw new Error("The tracker is still loading.");
+
+  const progress = entry.progress.slice(0, JOURNAL_MAX_LENGTH);
+  const thoughts = entry.thoughts.slice(0, JOURNAL_MAX_LENGTH);
+  const previous = state.journal[dateKey];
+  const empty = progress.length === 0 && thoughts.length === 0;
+
+  if (
+    (previous?.progress ?? "") === progress &&
+    (previous?.thoughts ?? "") === thoughts
+  ) {
+    return;
+  }
+
+  const nextJournal = { ...state.journal };
+  if (empty) delete nextJournal[dateKey];
+  else nextJournal[dateKey] = { progress, thoughts };
+
+  beginWrite();
+  applyState({ ...state, journal: nextJournal });
+
+  try {
+    await enqueueWrite(async () => {
+      if (empty) {
+        const { error } = await client
+          .from("journal_entries")
+          .delete()
+          .eq("entry_date", dateKey);
+        if (error) throw error;
+      } else {
+        const { error } = await client.from("journal_entries").upsert(
+          {
+            entry_date: dateKey,
+            progress,
+            thoughts,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "entry_date" },
+        );
+        if (error) throw error;
+      }
+    });
+  } catch (error) {
+    const latest = snapshot.state;
+    const current = latest?.journal[dateKey];
+    // Only roll back when no newer save has changed this date in the meantime.
+    if (
+      latest &&
+      (current?.progress ?? "") === progress &&
+      (current?.thoughts ?? "") === thoughts
+    ) {
+      const rolledBack = { ...latest.journal };
+      if (previous) rolledBack[dateKey] = previous;
+      else delete rolledBack[dateKey];
+      applyState({ ...latest, journal: rolledBack });
+    }
+    const message = describeTrackerError(error);
+    setSnapshot({ ...snapshot, syncError: message });
+    throw new Error(message);
+  } finally {
+    endWrite();
+  }
 }
 
 function getSnapshot() {

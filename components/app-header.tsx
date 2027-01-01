@@ -3,11 +3,12 @@ import { Brand } from "./brand";
 import {
   CalendarIcon,
   CloudIcon,
+  JournalIcon,
   PlusIcon,
   SunIcon,
 } from "./icons";
 
-export type TrackerView = "daily" | "monthly";
+export type TrackerView = "daily" | "monthly" | "journal";
 export type SyncStatus = "synced" | "saving" | "error";
 
 type AppHeaderProps = {
@@ -25,6 +26,7 @@ const TABS: Array<{
 }> = [
   { value: "daily", label: "Daily", icon: SunIcon },
   { value: "monthly", label: "Monthly", icon: CalendarIcon },
+  { value: "journal", label: "Journal", icon: JournalIcon },
 ];
 
 export function AppHeader({
@@ -43,7 +45,7 @@ export function AppHeader({
           aria-label="Tracker view"
           className="order-3 w-full md:absolute md:left-1/2 md:order-none md:w-auto md:-translate-x-1/2"
         >
-          <div className="grid grid-cols-2 rounded-full border border-slate-200/80 bg-white/85 p-1 shadow-[0_10px_24px_-16px_rgba(15,23,42,0.4)]">
+          <div className="grid grid-cols-3 rounded-full border border-slate-200/80 bg-white/85 p-1 shadow-[0_10px_24px_-16px_rgba(15,23,42,0.4)]">
             {TABS.map((tab) => {
               const active = view === tab.value;
               const Icon = tab.icon;
@@ -54,7 +56,7 @@ export function AppHeader({
                   aria-pressed={active}
                   onClick={() => onViewChange(tab.value)}
                   className={cn(
-                    "inline-flex h-9 items-center justify-center gap-2 rounded-full px-5 text-[13px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-1 sm:px-7",
+                    "inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-1 sm:gap-2 sm:px-5 sm:text-[13px]",
                     active
                       ? "bg-brand-dark text-white shadow-[0_8px_16px_-8px_rgba(18,36,92,0.75)]"
                       : "text-slate-500 hover:text-slate-900",

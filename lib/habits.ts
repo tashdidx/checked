@@ -10,10 +10,31 @@ export type Habit = {
 
 export type Completions = Record<string, Record<string, boolean>>;
 
+export type JournalEntry = {
+  progress: string;
+  thoughts: string;
+};
+
+export type JournalEntries = Record<string, JournalEntry>;
+
+export type Rule = {
+  id: string;
+  text: string;
+  /** Optional habit this rule belongs to. Missing means a general rule. */
+  habitId?: string;
+};
+
+export type RuleDraft = {
+  text: string;
+  habitId?: string;
+};
+
 export type TrackerState = {
   onboarded: boolean;
   habits: Habit[];
   completions: Completions;
+  journal: JournalEntries;
+  rules: Rule[];
 };
 
 export type HabitDraft = {
@@ -30,6 +51,8 @@ export const EMPTY_STATE: TrackerState = {
   onboarded: false,
   habits: [],
   completions: {},
+  journal: {},
+  rules: [],
 };
 
 export const SUGGESTED_HABITS: SuggestedHabit[] = [
@@ -279,6 +302,16 @@ export function makeHabit(draft: HabitDraft, createdAt: string): Habit {
     ...validateHabitDraft(draft),
     createdAt,
   };
+}
+
+export function validateRuleDraft(draft: RuleDraft): RuleDraft {
+  const text = draft.text.trim();
+  if (!text) throw new Error("Write the rule first.");
+  if (text.length > 300) {
+    throw new Error("Rules can be at most 300 characters.");
+  }
+  const habitId = draft.habitId?.trim() || undefined;
+  return { text, ...(habitId ? { habitId } : {}) };
 }
 
 /** Convert a stored 24-hour HH:MM value to a 12-hour display without AM/PM. */
@@ -600,5 +633,7 @@ export function sanitizeTrackerState(raw: unknown): TrackerState | null {
     onboarded: true,
     habits,
     completions,
+    journal: {},
+    rules: [],
   };
 }
